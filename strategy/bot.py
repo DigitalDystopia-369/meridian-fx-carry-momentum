@@ -34,9 +34,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from strategy import risk, signals  # noqa: E402
 
 DEFAULT_SYMBOLS = [
-    "EUR-USD.KRAKEN", "GBP-USD.KRAKEN", "AUD-USD.KRAKEN",
-    "USD-CAD.KRAKEN", "USD-CHF.KRAKEN", "EUR-GBP.KRAKEN",
-    "EUR-JPY.KRAKEN", "USD-JPY.KRAKEN",
+    "EUR-USD.KRAKEN", "GBP-USD.KRAKEN", "AUD-USD.KRAKEN", "USD-CAD.KRAKEN",
+    "USD-CHF.KRAKEN", "EUR-GBP.MASSIVE_FX", "EUR-JPY.MASSIVE_FX", "USD-JPY.MASSIVE_FX",
+    "USD-MXN.MASSIVE_FX",
 ]
 DATA_DIR_ENV = os.environ.get("BOT_DATA_DIR") or str(Path(__file__).resolve().parent.parent)
 STATE_FILE = Path(DATA_DIR_ENV) / "bot_state.json"
@@ -118,13 +118,16 @@ class Api:
         return self.request("POST", "/v1/orders", order)
 
 
-def fetch_hourly_closes(pairs: list[str], hours: int = 24 * 60) -> dict[str, list[float]]:
-    """Fetch hourly closes for each pair from Kraken's public OHLC API (no key).
+def fetch_hourly_closes(symbols: list[str], hours: int = 24 * 60) -> dict[str, list[float]]:
+    """Fetch hourly closes for each FX symbol from Kraken's public OHLC API (no key).
 
-    ``pairs`` are the base symbols without the ``.KRAKEN`` suffix, e.g. EUR-USD.
+    ``symbols`` are full predicted.gg symbols such as ``EUR-USD.KRAKEN`` or
+    ``EUR-GBP.MASSIVE_FX``; the venue suffix is dropped to query the pair and the
+    result is keyed by the full symbol so several venues on one pair stay distinct.
     """
     out: dict[str, list[float]] = {}
-    for pair in pairs:
+    for symbol in symbols:
+        pair = symbol.split(".")[0]
         q = pair.replace("-", "")
         url = f"{KRAKEN_OHLC}?pair={q}&interval=60&assetVersion=1"
         try:
@@ -142,9 +145,9 @@ def fetch_hourly_closes(pairs: list[str], hours: int = 24 * 60) -> dict[str, lis
             closes = [float(r[4]) for r in rows if r and r[4] is not None]
             closes = [c for c in closes if math.isfinite(c) and c > 0][-hours:]
             if closes:
-                out[pair] = closes
+                out[symbol] = closes
         except Exception as exc:
-            log("price_fetch_error", pair=pair, error=str(exc)[:200])
+            log("price_fetch_error", symbol=symbol, error=str(exc)[:200])
     return out
 
 
@@ -155,7 +158,7 @@ def decide(positions: dict[str, dict[str, Any]], closes: dict[str, list[float]],
     """Pure decision function returning a list of intents.
 
     positions: predicted.gg positions keyed by symbol (qty signed: positive = long).
-    closes: hourly closes keyed by pair name (e.g. "EUR-USD").
+    closes: hourly closes keyed by the full symbol (e.g. "EUR-USD.KRAKEN").
     entry_price: entry price per symbol; directions: +1/-1 per symbol.
     pending_symbols: symbols with an accepted but not yet filled order.
     tranches: how many entry tranches were sent per symbol (second after TRANCHE_INTERVAL_SEC).
@@ -182,8 +185,7 @@ def decide(positions: dict[str, dict[str, Any]], closes: dict[str, list[float]],
         qty = float(pos.get("qty") or 0.0)
         if abs(qty) <= 0:
             continue
-        pair = sym.split(".")[0]
-        series = closes.get(pair) or []
+        series = closes.get(sym) or []
         last = series[-1] if series else float(pos.get("mark_price") or 0.0)
         direction = directions.get(sym) or (1 if qty > 0 else -1)
         ent = entry_price.get(sym) or float(pos.get("avg_cost") or last)
@@ -205,8 +207,7 @@ def decide(positions: dict[str, dict[str, Any]], closes: dict[str, list[float]],
     held = {sym for sym, pos in positions.items() if abs(float(pos.get("qty") or 0.0)) > 0}
     closing = {i["symbol"] for i in intents if i.get("close")}
     scored: dict[str, tuple[float, float, float, int]] = {}
-    for pair, series in closes.items():
-        sym = f"{pair}.KRAKEN"
+    for sym, series in closes.items():
         score = signals.momentum_score(series, lookback=120, vol_window=120)
         direction = signals.trend_direction(score, risk.TREND_THRESHOLD)
         vol = signals.volatility(series, 120) or 0.0
@@ -266,8 +267,7 @@ def run_once(api: Api, state: dict[str, Any], commit8: str, symbols: list[str],
         log("account_error", account=acct)
         return {"ok": False}
     positions = {p["symbol"]: p for p in api.get_positions() if p.get("symbol")}
-    pairs = [s.split(".")[0] for s in symbols]
-    closes = fetch_hourly_closes(pairs)
+    closes = fetch_hourly_closes(symbols)
     entry_price = state.setdefault("entry_price", {})
     directions = state.setdefault("directions", {})
     tranches = state.setdefault("tranches", {})
@@ -317,8 +317,7 @@ def run_once(api: Api, state: dict[str, Any], commit8: str, symbols: list[str],
         else:
             log("order_accepted", **rec)
             if not intent.get("close"):
-                pair = intent["symbol"].split(".")[0]
-                series = closes.get(pair) or []
+                series = closes.get(intent["symbol"]) or []
                 entry_price[intent["symbol"]] = series[-1] if series else 0.0
                 directions[intent["symbol"]] = int(intent.get("direction") or (1 if order["side"] == "buy" else -1))
                 tranches[intent["symbol"]] = int(tranches.get(intent["symbol"], 0)) + 1
