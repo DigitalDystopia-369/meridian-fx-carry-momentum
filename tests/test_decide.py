@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from strategy import bot, risk
+from strategy import bot, risk, signals
 
 UP = [1.0 * (1.0005 ** i) for i in range(300)]
 DOWN = [1.0 * (0.99987 ** i) for i in range(300)]
@@ -63,6 +63,17 @@ class TestDecide(unittest.TestCase):
         closes = [i for i in intents if i["symbol"] == "EUR-USD.KRAKEN" and i.get("close")]
         self.assertEqual(len(closes), 1)
         self.assertEqual(closes[0]["why"], "signal_flip")
+
+    def test_neutral_score_does_not_exit(self):
+        # A very mild uptrend whose score sits inside the neutral band (direction 0)
+        # must NOT close a long: that is hysteresis, not a reversal.
+        neutral_up = [1.0 * (1.00001 ** i) * (1.001 if i % 2 == 0 else 0.999) for i in range(300)]
+        self.assertEqual(signals.trend_direction(signals.momentum_score(neutral_up, 120, 120), risk.TREND_THRESHOLD), 0)
+        positions = {"EUR-USD.KRAKEN": {"symbol": "EUR-USD.KRAKEN", "qty": "1000", "mark_price": str(neutral_up[-1])}}
+        intents = bot.decide(positions, {"EUR-USD.KRAKEN": neutral_up}, 100_000.0, {"EUR-USD.KRAKEN": neutral_up[-1]},
+                             {"EUR-USD.KRAKEN": 1})
+        closes = [i for i in intents if i["symbol"] == "EUR-USD.KRAKEN" and i.get("close")]
+        self.assertEqual(closes, [])
 
     def test_no_duplicate_entry_for_held_symbol(self):
         positions = {"EUR-USD.KRAKEN": {"symbol": "EUR-USD.KRAKEN", "qty": "1000", "mark_price": "1.0"}}
