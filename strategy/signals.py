@@ -135,3 +135,14 @@ def unit_value_usd(symbol: str, price: float) -> float:
     if base == "USD":
         return 1.0
     raise ValueError(f"{symbol} has no US dollar side")
+
+
+def has_stale_print(closes: list[float], max_jump: float = 0.01) -> bool:
+    """True when the last hourly close jumps more than ``max_jump`` from the
+    previous one (a thin/stale venue print, not a real one-hour FX move)."""
+    if len(closes) < 2:
+        return False
+    prev, last = closes[-2], closes[-1]
+    if prev <= 0.0 or last <= 0.0:
+        return True
+    return abs(last / prev - 1.0) > max_jump

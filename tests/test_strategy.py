@@ -82,6 +82,13 @@ class TestSignals(unittest.TestCase):
         with self.assertRaises(ValueError):
             signals.unit_value_usd("EUR-GBP.KRAKEN", 0.85)
 
+    def test_has_stale_print(self):
+        self.assertFalse(signals.has_stale_print([1.0, 1.001, 1.002]))
+        self.assertTrue(signals.has_stale_print([163.4, 161.0]))
+        self.assertTrue(signals.has_stale_print([161.0, 163.4]))
+        self.assertFalse(signals.has_stale_print([1.0]))
+        self.assertTrue(signals.has_stale_print([1.0, 0.0]))
+
 
 class TestRisk(unittest.TestCase):
     def test_allowed_notional_respects_gross_cap(self):

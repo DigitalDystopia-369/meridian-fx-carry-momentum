@@ -35,9 +35,13 @@ from strategy import risk, signals  # noqa: E402
 
 DEFAULT_SYMBOLS = [
     "EUR-USD.KRAKEN", "GBP-USD.KRAKEN", "AUD-USD.KRAKEN", "USD-CAD.KRAKEN",
-    "USD-CHF.KRAKEN", "EUR-GBP.MASSIVE_FX", "EUR-JPY.MASSIVE_FX", "USD-JPY.MASSIVE_FX",
-    "USD-MXN.MASSIVE_FX",
+    "USD-CHF.KRAKEN", "EUR-GBP.MASSIVE_FX",
 ]
+# Kraken's USD-JPY / EUR-JPY hourly prints are thin and jump by >1% hour to hour
+# (stale wide quotes), which flips the momentum sign every hour.  A last close
+# that jumps more than this fraction from the previous hourly close is treated
+# as a stale print and the pair is skipped for this cycle.
+MAX_HOURLY_JUMP = 0.01
 DATA_DIR_ENV = os.environ.get("BOT_DATA_DIR") or str(Path(__file__).resolve().parent.parent)
 STATE_FILE = Path(DATA_DIR_ENV) / "bot_state.json"
 LOG_FILE = Path(DATA_DIR_ENV) / "bot_log.jsonl"
@@ -144,6 +148,9 @@ def fetch_hourly_closes(symbols: list[str], hours: int = 24 * 60) -> dict[str, l
                 continue
             closes = [float(r[4]) for r in rows if r and r[4] is not None]
             closes = [c for c in closes if math.isfinite(c) and c > 0][-hours:]
+            if signals.has_stale_print(closes, max_jump=MAX_HOURLY_JUMP):
+                log("stale_print_skipped", symbol=symbol, previous=closes[-2], last=closes[-1])
+                continue
             if closes:
                 out[symbol] = closes
         except Exception as exc:
@@ -267,7 +274,7 @@ def run_once(api: Api, state: dict[str, Any], commit8: str, symbols: list[str],
         log("account_error", account=acct)
         return {"ok": False}
     positions = {p["symbol"]: p for p in api.get_positions() if p.get("symbol")}
-    closes = fetch_hourly_closes(symbols)
+    closes = fetch_hourly_closes(list(dict.fromkeys([*symbols, *positions.keys()])))
     entry_price = state.setdefault("entry_price", {})
     directions = state.setdefault("directions", {})
     tranches = state.setdefault("tranches", {})
