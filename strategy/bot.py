@@ -274,8 +274,11 @@ def run_once(api: Api, state: dict[str, Any], commit8: str, symbols: list[str],
     for sym in list(positions):
         qty = float(positions[sym].get("qty") or 0.0)
         if abs(qty) > 0:
+            avg_cost = float(positions[sym].get("avg_cost") or 0.0)
+            if avg_cost > 0.0:
+                entry_price[sym] = avg_cost  # actual average fill price from predicted.gg
             if sym not in directions:
-                entry_price[sym] = float(positions[sym].get("avg_cost") or positions[sym].get("mark_price") or 0.0)
+                entry_price[sym] = entry_price.get(sym) or float(positions[sym].get("avg_cost") or positions[sym].get("mark_price") or 0.0)
                 directions[sym] = 1 if qty > 0 else -1
             tranches.setdefault(sym, 1)
             entry_price.setdefault(sym + ":at", time.time())
