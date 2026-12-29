@@ -278,6 +278,13 @@ def run_once(api: Api, state: dict[str, Any], commit8: str, symbols: list[str],
     entry_price = state.setdefault("entry_price", {})
     directions = state.setdefault("directions", {})
     tranches = state.setdefault("tranches", {})
+    # Drop tracked symbols that no longer have a position (closed earlier), so a
+    # later re-entry starts a fresh tranche count and entry timestamp.
+    for sym in [s for s in list(entry_price) if not s.endswith(":at") and s not in positions]:
+        entry_price.pop(sym, None)
+        entry_price.pop(sym + ":at", None)
+        directions.pop(sym, None)
+        tranches.pop(sym, None)
     for sym in list(positions):
         qty = float(positions[sym].get("qty") or 0.0)
         if abs(qty) > 0:
@@ -335,12 +342,6 @@ def run_once(api: Api, state: dict[str, Any], commit8: str, symbols: list[str],
         results.append(rec)
         if not dry_run:
             save_state(state)
-    for sym, pos in positions.items():
-        if abs(float(pos.get("qty") or 0.0)) <= 0:
-            entry_price.pop(sym, None)
-            entry_price.pop(sym + ":at", None)
-            directions.pop(sym, None)
-            tranches.pop(sym, None)
     state["last_cycle"] = now_iso()
     if not dry_run:
         save_state(state)
